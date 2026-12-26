@@ -53,23 +53,31 @@ jobs:
           if ($env:EXPECTED_SHA -and $env:EXPECTED_SHA -ne $env:GITHUB_SHA) {
             throw 'GitHub master differs from the local commit. Check the mirror before retrying.'
           }
-          $packages = Get-ChildItem packages -File -Filter '*.nupkg'
-          if ($env:PACKAGE -ne 'all') {
-            # 手动单包按包内清单名精确匹配，避免误选同前缀的其他模块。
-            $packages = $packages | Where-Object {
-              $archive = [IO.Compression.ZipFile]::OpenRead($_.FullName)
-              try { $archive.Entries.FullName -contains "$env:PACKAGE.nuspec" }
-              finally { $archive.Dispose() }
+          # 从包清单读取完整包名和版本，避免按文件名拆分时误判数字或预发布后缀。
+          $packages = foreach ($file in (Get-ChildItem packages -File -Filter '*.nupkg' | Sort-Object Name)) {
+            $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+            try {
+              $manifest = $archive.Entries | Where-Object FullName -Match '^[^/]+\.nuspec$'
+              $xml = [xml]::new()
+              $stream = $manifest.Open()
+              try { $xml.Load($stream) }
+              finally { $stream.Dispose() }
+              $metadata = $xml.package.metadata
+              if (!$metadata.id -or !$metadata.version) { throw "Invalid manifest: $file" }
+            } finally {
+              $archive.Dispose()
             }
-            if (@($packages).Count -ne 1) { throw 'Expected exactly one matching PackageId.' }
+            if ($env:PACKAGE -ne 'all' -and $metadata.id -ne $env:PACKAGE) { continue }
+            if (!(Test-Path -LiteralPath "packages/$($file.BaseName).snupkg" -PathType Leaf)) {
+              throw "Missing artifact: $($file.BaseName).snupkg"
+            }
+            [pscustomobject]@{ Name = $file.BaseName; Id = $metadata.id; Version = $metadata.version }
+          }
+          if ($env:PACKAGE -ne 'all' -and @($packages).Count -ne 1) {
+            throw 'Expected exactly one matching PackageId.'
           }
           if (!$packages) { throw 'No NuGet packages found.' }
-          foreach ($name in $packages.BaseName) {
-            if (!(Test-Path -LiteralPath "packages/$name.snupkg" -PathType Leaf)) {
-              throw "Missing artifact: $name.snupkg"
-            }
-          }
-          "PACKAGES=$($packages.BaseName -join ',')" >> $env:GITHUB_ENV
+          "PACKAGES=$(ConvertTo-Json -InputObject @($packages) -Compress)" >> $env:GITHUB_ENV
       - uses: NuGet/login@v1
         id: login
         with:
@@ -80,25 +88,42 @@ jobs:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           if (!$env:NUGET_API_KEY) { throw 'NuGet login failed.' }
-          $failed = 0
-          "| Package | Result |`n| --- | --- |" >> $env:GITHUB_STEP_SUMMARY
-          foreach ($name in $env:PACKAGES.Split(',')) {
+          $packages = ConvertFrom-Json -InputObject $env:PACKAGES -NoEnumerate
+          $counts = @{ Success = 0; Skipped = 0; Warning = 0; Failed = 0 }
+          $rows = foreach ($package in $packages) {
+            $name = $package.Name
             $log = dotnet nuget push "packages/$name.nupkg" --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_API_KEY --skip-duplicate --force-english-output 2>&1
             $code = $LASTEXITCODE
             $log | Write-Host
             $duplicate = $log -match 'Conflict|already exists'
             $pushed = $log -match 'Created|Your package was pushed'
             if ($code -ne 0 -or ($log -match '^\s*error\s*[: ]')) {
-              $status = 'Failed'
-              $failed++
+              $status = '❌ 失败'
+              $counts.Failed++
             } elseif ($duplicate -and !$pushed) {
-              $status = 'Already exists'
+              $status = '⏭️ 跳过（版本已存在）'
+              $counts.Skipped++
             } elseif ($duplicate -or !$pushed -or ($log -match '^\s*warn')) {
-              $status = 'Check package and symbol logs'
+              $status = '⚠️ 警告（请检查主包和符号包日志）'
+              $counts.Warning++
               Write-Warning "$name - $status"
             } else {
-              $status = 'Pushed'
+              $status = '✅ 成功'
+              $counts.Success++
             }
-            "| $name | $status |" >> $env:GITHUB_STEP_SUMMARY
+            "| $($package.Id) | $($package.Version) | $status |"
           }
-          if ($failed) { throw "$failed package push(es) failed." }
+          @(
+            '## NuGet 发布汇总'
+            ''
+            '| 📦 总计 | ✅ 成功 | ⏭️ 跳过 | ⚠️ 警告 | ❌ 失败 |'
+            '| :---: | :---: | :---: | :---: | :---: |'
+            "| $($packages.Count) | $($counts.Success) | $($counts.Skipped) | $($counts.Warning) | $($counts.Failed) |"
+            ''
+            '### 发布明细'
+            ''
+            '| 包名 | 版本号 | 发布状态 |'
+            '| --- | --- | --- |'
+            $rows
+          ) >> $env:GITHUB_STEP_SUMMARY
+          if ($counts.Failed) { throw "有 $($counts.Failed) 个包发布失败。" }
