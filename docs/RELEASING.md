@@ -2,7 +2,7 @@
 
 # Release guide
 
-The 17 Fast.NET NuGet packages are independently versioned. Publishing is an irreversible external action and must run only after maintainer review and explicit confirmation.
+The 17 packages are versioned independently. Review changes before pushing to GitHub `master`. NuGet.org does not allow overwriting a published version.
 
 ## Pre-release checklist
 
@@ -15,9 +15,9 @@ The 17 Fast.NET NuGet packages are independently versioned. Publishing is an irr
 UploadNuget.bat pack
 ```
 
-The batch file restores the solution, runs `dotnet build`, and runs `dotnet pack` only after the build succeeds. `pack` mode stops without publishing.
+`UploadNuget.bat` restores the solution, runs `dotnet build`, and runs `dotnet pack` only after the build succeeds. `pack` mode stops without publishing.
 
-## Artifacts
+## Local artifacts
 
 All `.nupkg` and `.snupkg` files are written to `nupkgs/`. Existing files aren't recursively deleted. The batch file identifies the current package for each project's `PackageId` and `PackageVersion`, so old package versions in the directory aren't selected for publishing.
 
@@ -29,30 +29,45 @@ Before publishing, inspect at least:
 - Each target contains both the assembly and XML API documentation.
 - Symbols use the `.snupkg` format.
 
-## Optional publishing
+## Automatic publishing on GitHub
 
-Set `NUGET_API_KEY` in the current environment before publishing. `NUGET_SOURCE` is optional and defaults to NuGet.org.
+Every push to GitHub `master` triggers the [release workflow](../.github/workflows/publish-nuget.yml) for all packages produced by that Release build. The workflow runs `dotnet nuget push --skip-duplicate` without comparing versions or querying NuGet.org first. Existing versions are skipped. Even a documentation-only push can publish previously missing packages.
+
+Pull requests run CI only. Pushes and manual runs reuse the same restore, audit, Release build and pack steps. Only the publish job can request a short-lived NuGet credential. It pushes the packages and matching symbols built in that run, skips duplicates and reports each result in the Actions summary. For partial results, check the package and symbol status on NuGet.org.
+
+## GitHub Actions setup
+
+1. In [GitHub](https://github.com/Fast-Dotnet/Fast.NET), enable Actions under Settings → Actions → General. Allow the official actions used by the workflow and `NuGet/login`. Protect `master` and workflow files by restricting write access.
+2. Under Settings → Environments create `nuget`. Select Selected branches and tags and add only a Branch rule for `master`. Leave required reviewers unset for automatic releases. Add the environment variable `NUGET_USER` with the individual NuGet.org username authorized to publish. Use the profile name instead of an email or organization name.
+3. Under Trusted Publishing on NuGet.org, add a GitHub Actions policy for the actual package owner. Set Repository Owner to `Fast-Dotnet`, Repository to `Fast.NET`, Workflow File to `publish-nuget.yml` and Environment to `nuget`. Limit scope to `Fast.*` and new versions of existing packages. Grant new package creation only when needed. No persistent API key is required.
+4. Sync the workflow to the default GitHub branch and `master`. For Gitee mirrors, verify that GitHub receives a push event and the sync includes `.github/workflows`. The first run also attempts to publish all current packages.
+
+See [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) and [GitHub environments](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+
+## Manual publishing via GitHub Actions
+
+Install [GitHub CLI](https://cli.github.com/) and run `gh auth login --hostname github.com` with repository write access. Ensure local `master` matches the commit on GitHub `master`.
 
 ```bat
-UploadNuget.bat publish-all
-UploadNuget.bat publish-one Fast.Cache
+UploadNuget.GitHub.bat publish-one Fast.Cache
+UploadNuget.GitHub.bat publish-all
 ```
 
-`publish-all` builds, packs, and publishes all 17 current packages. `publish-one` builds and packs everything, then publishes only the specified package ID. Running `UploadNuget.bat` without arguments opens the interactive configuration and package-selection menu, where another package can be selected after a single-package push. The script lists the selected packages and source before calling `dotnet nuget push`.
+Double-click `UploadNuget.GitHub.bat` to list the `PackageId` and `Version` values read by Windows PowerShell from the `.csproj` files under `src`. Enter a package number to dispatch one package, `1` for all packages or `0` to exit. You can select another package after each single-package dispatch.
 
-## Publish results
+No local .NET SDK or package artifacts are required. Versions are displayed for reference. GitHub Actions builds, packs and publishes from `master` in Release mode. Exit code `0` after dispatch indicates that GitHub accepted the request. Check [Actions](https://github.com/Fast-Dotnet/Fast.NET/actions/workflows/publish-nuget.yml) for the actual release result.
 
-The script checks both the NuGet exit code and diagnostic output. With `--skip-duplicate`, an existing package can return exit code 0, so that code alone does not count as a successful publication. The script scopes `DOTNET_CLI_UI_LANGUAGE=zh-CN` to its process. When PowerShell is available, it forces redirected NuGet output to UTF-8, classifies Chinese and English success, duplicate-package, warning, and error diagnostics, then converts the log to CMD CP936 for display. When PowerShell is unavailable, NuGet writes directly to the console; a nonzero exit code is a failure, while a zero exit code is conservatively reported as a warning because the detailed result cannot be classified reliably.
+Alternatively, open Actions → Publish NuGet → Run workflow, select `master`, enter a package ID or `all` in `package`, and leave `expected_sha` empty. Selecting all attempts every current package version.
 
-| Result | Color | Meaning |
-| --- | --- | --- |
-| Success | Green | Exit code 0 with an explicit publication confirmation and no warnings, errors, or duplicate messages |
-| Already exists, skipped | Dark gray | Exit code 0 with only existing versions skipped; excluded from the success count |
-| Warning | Yellow | A warning, mixed success and skips across the package and its symbols, or an unconfirmed overall result |
-| Failure | Red | A nonzero exit code or an error diagnostic, even if the command returns 0 |
+## Push directly from the local machine
 
-The summary counts each push attempt as success, skip, warning, or failure and lists packages requiring attention. The script returns `0` for success or skips only, `2` for warnings without failures, and `1` if any attempt fails. Ending an interactive session also shows the summary when its only results were skips or warnings.
+Double-click `UploadNuget.bat` to choose Debug or Release. Command-line runs use Release. Use `UploadNuget.bat pack` for packaging only. For publishing, the script runs `dotnet nuget push` on local packages. It bypasses GitHub Actions and does not check the current branch. Verify the source revision, versions, build configuration and destination before pushing.
 
-The summary groups counts and package names by result, using the corresponding color and one package per line, including successful packages. System PowerShell applies colors through the console API and restores the original color afterward. Redirected output and systems without PowerShell use plain text without generated ANSI escape sequences.
+```bat
+UploadNuget.bat publish-one Fast.Cache
+UploadNuget.bat publish-all
+```
 
-Never store an API key in the repository, scripts, logs, shell history, or issues. Clear the process environment variable after publishing, then verify package metadata, README rendering, dependencies, and symbol status on NuGet.org.
+The default destination is NuGet.org. Set `NUGET_SOURCE` to use another feed. The script reads `NUGET_API_KEY` from the process environment or prompts for it if unset. PowerShell enables hidden input. Keep credentials out of scripts, command history and logs.
+
+The local script reports results per package. Exit code `0` means success or a skipped duplicate, `2` means warnings without failures, and `1` means failure. Check both the package and its symbols for any warnings.

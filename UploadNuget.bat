@@ -100,7 +100,7 @@ if /i "%RUN_MODE%"=="publish-all" (
 if /i "%RUN_MODE%"=="publish-one" (
     if not defined REQUESTED_PACKAGE_ID (
         call :WriteStatus Red "[错误] publish-one 模式必须指定 PackageId。"
-        echo 示例：UploadNuget.bat publish-one Fast.Cache
+        echo 示例：%~nx0 publish-one Fast.Cache
         set "EXIT_CODE=1"
         goto :Finish
     )
@@ -474,12 +474,13 @@ for %%F in (%FAST_NUGET_STATUS_FILES%) do echo   - %%F
 endlocal & exit /b 0
 
 :ShowUsage
-echo 使用方式：
+echo 从本机使用 API Key 将本地生成的包直接推送到 NuGet 源。
 
-echo   UploadNuget.bat
-echo   UploadNuget.bat pack
-echo   UploadNuget.bat publish-all
-echo   UploadNuget.bat publish-one Fast.Cache
+echo   %~nx0                          打开交互菜单
+echo   %~nx0 pack                     仅在本地构建和打包
+echo   %~nx0 publish-all              直接推送全部本地包
+echo   %~nx0 publish-one Fast.Cache   直接推送指定的本地包
+
 exit /b 0
 
 :Finish

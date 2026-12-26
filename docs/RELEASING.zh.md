@@ -2,7 +2,7 @@
 
 # 发布指南
 
-Fast.NET 的 17 个 NuGet 包独立维护版本。发布属于不可逆外部操作，只有维护者完成审核并明确确认后才能执行。
+Fast.NET 的 17 个 NuGet 包独立维护版本。推送至 GitHub `master` 前，请先审核版本和代码。NuGet.org 不允许覆盖已经发布的版本。
 
 ## 发布前检查
 
@@ -15,9 +15,9 @@ Fast.NET 的 17 个 NuGet 包独立维护版本。发布属于不可逆外部操
 UploadNuget.bat pack
 ```
 
-批处理文件依次还原解决方案、执行 `dotnet build`，构建成功后才执行 `dotnet pack`。`pack` 模式完成打包后直接结束，不执行发布。
+`UploadNuget.bat` 依次还原解决方案、执行 `dotnet build`，构建成功后才执行 `dotnet pack`。`pack` 模式完成打包后直接结束，不执行发布。
 
-## 产物
+## 本地打包产物
 
 所有 `.nupkg` 和 `.snupkg` 位于 `nupkgs/`，批处理文件不会递归清理已有目录。发布时会根据每个项目当前的 `PackageId` 和 `PackageVersion` 识别包，因此不会选中目录中遗留的旧版本。
 
@@ -29,30 +29,45 @@ UploadNuget.bat pack
 - 每个目标框架同时包含 DLL 与 XML API 文档。
 - 符号包为 `.snupkg`。
 
-## 可选发布
+## GitHub 自动发布
 
-发布前在当前环境中设置 `NUGET_API_KEY`。`NUGET_SOURCE` 为可选项，默认发布到 NuGet.org。
+每次推送至 GitHub `master` 时，[发布工作流](../.github/workflows/publish-nuget.yml) 都会尝试推送本次 Release 构建的全部 NuGet 包。工作流不比较版本，也不预先查询 NuGet.org。每个包都通过 `dotnet nuget push --skip-duplicate` 推送，已有版本会跳过。即使只修改文档，之前漏发的包也可能在这次推送时发布。
+
+PR 只执行 CI。推送和手动发布复用同一套还原、审计、Release 构建和打包流程。只有发布任务可向 NuGet.org 申请临时凭据。任务使用本次构建的主包和同名符号包，跳过已存在的版本，并在 Actions 摘要中列出每个包的结果。出现部分成功时请核对 NuGet.org 上的版本和符号包状态。
+
+## GitHub Actions 首次配置
+
+1. 在 [GitHub 仓库](https://github.com/Fast-Dotnet/Fast.NET) 的 Settings → Actions → General 启用 Actions，允许工作流引用的官方 Actions 和 `NuGet/login`。保护 `master` 和工作流文件，限制写入权限。
+2. 在 Settings → Environments 创建 `nuget`。Deployment branches and tags 选择 Selected branches and tags，仅添加类型为 Branch 的 `master` 规则。全自动发布时不配置必需审批人。添加环境变量 `NUGET_USER`，填写有发布权限的个人 NuGet.org 用户名，不填邮箱或组织名。
+3. 在 NuGet.org 登录后进入 Trusted Publishing，新增 GitHub Actions 策略。选择实际拥有包的个人或组织。Repository Owner 填 `Fast-Dotnet`，Repository 填 `Fast.NET`，Workflow File 填 `publish-nuget.yml`，Environment 填 `nuget`。范围建议限定为 `Fast.*`。已有包只需允许推送新版本，首次发布新包还须允许创建包。无需保存长期 API Key。
+4. 将工作流同步至 GitHub 默认分支和 `master`。若从 Gitee 同步，请确认同步在 GitHub 产生了 push 事件，且没有遗漏 `.github/workflows`。首次启用时也会尝试发布所有当前版本。
+
+参见 [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) 和 [GitHub 环境规则](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)。
+
+## 通过 GitHub Actions 手动补发
+
+安装 [GitHub CLI](https://cli.github.com/)，执行 `gh auth login --hostname github.com`，选择有仓库写入权限的账号。确认本地 `master` 与 GitHub `master` 的提交一致。
 
 ```bat
-UploadNuget.bat publish-all
-UploadNuget.bat publish-one Fast.Cache
+UploadNuget.GitHub.bat publish-one Fast.Cache
+UploadNuget.GitHub.bat publish-all
 ```
 
-`publish-all` 会依次构建、打包并发布当前全部 17 个包。`publish-one` 会完成构建和打包，但只发布指定包Id。不带参数运行 `UploadNuget.bat` 时，会显示构建配置和包选择菜单，单包发布后可继续选择其他包。发布前会展示目标包和发布源，随后调用 `dotnet nuget push`。
+双击 `UploadNuget.GitHub.bat`，脚本通过 Windows PowerShell 读取 `src` 下各个 `.csproj` 中的 `PackageId` 和 `Version`，直接显示包列表。输入编号提交单包任务，输入 `1` 提交全部包，输入 `0` 退出。提交单包后可以继续选择。
 
-## 发布结果
+无需本地 .NET SDK 或打包产物。版本号仅供查看，GitHub Actions 从 `master` 执行 Release 构建、打包和发布。提交成功后脚本返回 `0`，最终结果以 [Actions](https://github.com/Fast-Dotnet/Fast.NET/actions/workflows/publish-nuget.yml) 为准。
 
-脚本将 `DOTNET_CLI_UI_LANGUAGE=zh-CN` 限定在当前进程内。PowerShell 可用时，先强制 NuGet 重定向输出使用 UTF-8，在原文中识别中英文成功、重复包、警告和错误诊断，再转换为 CMD 使用的 CP936 显示。PowerShell 不可用时，NuGet 直接输出到控制台；非零退出码判定为失败，零退出码因无法可靠分类详细结果而保守判定为警告。
+也可在 Actions → Publish NuGet → Run workflow 选择 `master`，在 `package` 填包名或 `all`，保留 `expected_sha` 为空。全量会尝试发布所有当前版本。
 
-| 结果 | 颜色 | 判定 |
-| --- | --- | --- |
-| 成功 | 绿色 | 退出码为 0，存在明确的发布成功消息，且没有警告、错误或重复包提示 |
-| 已存在跳过 | 深灰色 | 退出码为 0，仅跳过已存在的版本，不计入成功数 |
-| 警告 | 黄色 | 出现警告、主包与符号包部分成功/部分跳过，或无法确认完整发布结果 |
-| 失败 | 红色 | 退出码非 0，或诊断输出包含错误，即使退出码为 0 也按失败处理 |
+## 从本地直接发布
 
-汇总按每次发布尝试分别统计成功、跳过、警告和失败，并列出需要检查的包。仅成功或跳过时返回 `0`；存在警告但没有失败时返回 `2`；存在失败时返回 `1`。交互模式即使只产生跳过或警告，选择结束时也会显示汇总。
+双击 `UploadNuget.bat` 可选 Debug 或 Release，命令行模式默认使用 Release。仅打包使用 `UploadNuget.bat pack`。发布时脚本使用本地生成的包，直接调用 `dotnet nuget push`。它不经过 GitHub Actions，也不检查当前分支。发布前请自行确认源码、版本、构建配置和目标源。
 
-汇总按结果分组，计数和包名使用对应颜色，每个包名单独占一行；成功的包也会列出。颜色通过系统 PowerShell 的控制台 API 设置，输出后恢复原色。输出重定向或 PowerShell 不可用时使用纯文本，不生成 ANSI 转义序列。
+```bat
+UploadNuget.bat publish-one Fast.Cache
+UploadNuget.bat publish-all
+```
 
-不要把 API Key 写入仓库、脚本、日志、命令历史或 Issue。发布完成后清除当前进程中的环境变量，并在 NuGet.org 检查包元数据、README、依赖和符号包状态。
+默认目标是 NuGet.org，可用 `NUGET_SOURCE` 指定其他源。脚本优先读取当前进程的 `NUGET_API_KEY`，未设置时交互输入。使用 PowerShell 可隐藏输入。不要把密钥写入脚本、命令历史或日志。
+
+本地脚本按包汇总推送结果。退出码 `0` 表示成功或已存在，`2` 表示有警告但没有失败，`1` 表示失败。请核对警告涉及的主包和符号包。

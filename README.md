@@ -149,7 +149,8 @@ Fast.NET/
 ├─ Directory.Packages.props     # Central NuGet dependency versions
 ├─ global.json                  # .NET SDK selection policy
 ├─ Fast.NET.sln                 # Main solution
-├─ UploadNuget.bat              # Build, pack, and optional publishing entry point
+├─ UploadNuget.bat              # Pack locally and push with an API key
+├─ UploadNuget.GitHub.bat       # Select packages and dispatch GitHub Actions
 ├─ README.zh.md / README.md     # Chinese and English entry points
 └─ LICENSE                      # Apache-2.0 license
 ```
@@ -175,7 +176,7 @@ Create NuGet packages separately:
 dotnet pack Fast.NET.sln -c Release --no-build --no-restore -p:WarnOnPackingNonPackableProject=false
 ```
 
-Builds don't implicitly create packages. `UploadNuget.bat` explicitly restores, builds, and then packs into `nupkgs`; publishing is an optional final step and always requires an explicit `PUBLISH` confirmation.
+Use `UploadNuget.bat pack` for local packaging. Every push to GitHub `master` attempts to publish all packages from that build. NuGet skips existing versions with `--skip-duplicate`. For manual releases, use `UploadNuget.GitHub.bat` to trigger a remote build or `UploadNuget.bat` to push local artifacts directly. See the [release guide](docs/RELEASING.md) for setup and commands.
 
 ## Documentation and collaboration
 

@@ -1,0 +1,104 @@
+name: Publish NuGet
+run-name: NuGet · ${{ inputs.package || 'all' }} · ${{ github.sha }}
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: PackageId (e.g. Fast.Cache) or all
+        required: true
+        type: string
+      expected_sha:
+        description: Expected master commit (set by UploadNuget.GitHub.bat)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/master' && github.repository == 'Fast-Dotnet/Fast.NET'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: nuget
+    concurrency:
+      group: nuget-master
+      # 连续推送可能升级不同的包，保留已排队的任务。
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          name: nuget-packages
+          path: packages
+      - name: Check selected packages and symbols
+        shell: pwsh
+        env:
+          PACKAGE: ${{ inputs.package || 'all' }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          if ($env:EXPECTED_SHA -and $env:EXPECTED_SHA -ne $env:GITHUB_SHA) {
+            throw 'GitHub master differs from the local commit. Check the mirror before retrying.'
+          }
+          $packages = Get-ChildItem packages -File -Filter '*.nupkg'
+          if ($env:PACKAGE -ne 'all') {
+            # 手动单包按包内清单名精确匹配，避免误选同前缀的其他模块。
+            $packages = $packages | Where-Object {
+              $archive = [IO.Compression.ZipFile]::OpenRead($_.FullName)
+              try { $archive.Entries.FullName -contains "$env:PACKAGE.nuspec" }
+              finally { $archive.Dispose() }
+            }
+            if (@($packages).Count -ne 1) { throw 'Expected exactly one matching PackageId.' }
+          }
+          if (!$packages) { throw 'No NuGet packages found.' }
+          foreach ($name in $packages.BaseName) {
+            if (!(Test-Path -LiteralPath "packages/$name.snupkg" -PathType Leaf)) {
+              throw "Missing artifact: $name.snupkg"
+            }
+          }
+          "PACKAGES=$($packages.BaseName -join ',')" >> $env:GITHUB_ENV
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push NuGet packages and adjacent symbols
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          if (!$env:NUGET_API_KEY) { throw 'NuGet login failed.' }
+          $failed = 0
+          "| Package | Result |`n| --- | --- |" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($name in $env:PACKAGES.Split(',')) {
+            $log = dotnet nuget push "packages/$name.nupkg" --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_API_KEY --skip-duplicate --force-english-output 2>&1
+            $code = $LASTEXITCODE
+            $log | Write-Host
+            $duplicate = $log -match 'Conflict|already exists'
+            $pushed = $log -match 'Created|Your package was pushed'
+            if ($code -ne 0 -or ($log -match '^\s*error\s*[: ]')) {
+              $status = 'Failed'
+              $failed++
+            } elseif ($duplicate -and !$pushed) {
+              $status = 'Already exists'
+            } elseif ($duplicate -or !$pushed -or ($log -match '^\s*warn')) {
+              $status = 'Check package and symbol logs'
+              Write-Warning "$name - $status"
+            } else {
+              $status = 'Pushed'
+            }
+            "| $name | $status |" >> $env:GITHUB_STEP_SUMMARY
+          }
+          if ($failed) { throw "$failed package push(es) failed." }

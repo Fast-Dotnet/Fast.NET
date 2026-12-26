@@ -149,7 +149,8 @@ Fast.NET/
 ├─ Directory.Packages.props     # 集中管理 NuGet 依赖版本
 ├─ global.json                  # .NET SDK 选择策略
 ├─ Fast.NET.sln                 # 主解决方案
-├─ UploadNuget.bat              # 构建、打包和可选发布入口
+├─ UploadNuget.bat              # 本地打包和 API Key 直发
+├─ UploadNuget.GitHub.bat       # 选择包并触发 GitHub Actions 发布
 ├─ README.zh.md / README.md     # 中英文项目入口
 └─ LICENSE                      # Apache-2.0 许可证
 ```
@@ -175,7 +176,7 @@ UploadNuget.bat pack
 dotnet pack Fast.NET.sln -c Release --no-build --no-restore -p:WarnOnPackingNonPackableProject=false
 ```
 
-构建不会隐式打包。`UploadNuget.bat` 会依次还原、构建并将 SDK 包输出到 `nupkgs`；发布是最后的可选步骤，推送前必须明确输入 `PUBLISH`。
+本地打包使用 `UploadNuget.bat pack`。每次推送至 GitHub `master` 都会自动尝试发布本次构建的全部 NuGet 包，已有版本由 `--skip-duplicate` 跳过。手动补发可用 `UploadNuget.GitHub.bat` 触发远程构建，也可用 `UploadNuget.bat` 直接推送本地产物。配置和命令见[发布指南](docs/RELEASING.zh.md)。
 
 ## 文档与协作
 

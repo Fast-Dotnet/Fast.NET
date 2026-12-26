@@ -6,6 +6,7 @@
 # cmd.exe batch files must keep Windows line endings.
 *.bat text eol=crlf
 UploadNuget.bat text working-tree-encoding=GBK eol=crlf
+UploadNuget.GitHub.bat text working-tree-encoding=GBK eol=crlf
 
 ###############################################################################
 # Set default behavior for command prompt diff.
