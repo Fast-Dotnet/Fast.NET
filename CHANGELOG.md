@@ -8,6 +8,10 @@ This repository uses independent package versions; each release entry lists the 
 
 ## Unreleased
 
+- Update `Fast.JwtBearer` to `3.5.53` and `Fast.Serialization.Newtonsoft.Json` to `3.5.29` with ASP.NET Core 8.0.34, 9.0.23 and 10.0.16 for the corresponding targets. Fast.JwtBearer also requires Microsoft.Bcl.Cryptography 10.0.16 on .NET 9 and 10.
+- Update `Fast.Mapster` to `3.5.35` with Mapster and Mapster.DependencyInjection 10.0.16.
+- Update `Fast.SqlSugar` to `3.5.77` with SqlSugarCore 5.1.4.222 and Yitter.IdGenerator 1.0.15.
+
 - Increment Fast.JwtBearer from 3.5.51 to 3.5.52.
 - Restore the default refresh token reuse window from JWTSettings.ClockSkew (five seconds when omitted). Explicit clockSkew overrides the setting, and zero disables reuse. The window starts at first consumption and does not extend on subsequent exchanges.
 
